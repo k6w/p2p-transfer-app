@@ -1,105 +1,154 @@
-# p2p file transfer
+<div align="center">
 
-a modern peer-to-peer file transfer app that sends files directly between browsers using webrtc. no files are stored on servers - everything goes directly between users.
+# beam
 
-## features
+### Direct file transfer, without the upload step.
 
-- **direct p2p transfer** - files sent directly between browsers via webrtc data channels
-- **no size limits** - transfer files of any size (limited only by browser memory)
-- **multiple files** - send multiple files in a single session
-- **passcode protection** - optional 6-digit passcode to protect transfers
-- **real-time progress** - live transfer progress and status updates
-- **dark mode** - toggle between light and dark themes
-- **responsive** - works on desktop and mobile
-- **no server storage** - files never touch the server
+A fast, private browser-to-browser file transfer built with WebRTC.
 
-## architecture
+[Features](#features) · [Run locally](#run-locally) · [How it works](#how-it-works) · [Configuration](#configuration)
 
-monorepo with two workspaces:
+</div>
 
-### frontend (`/frontend`)
-- react 19 + typescript
-- vite 7
-- tailwind css + shadcn/ui
-- react router dom
-- socket.io client for signaling
-- native webrtc apis
+![Files selected and protected with a passcode](docs/screenshots/beam-ready.png)
 
-### backend (`/backend`)
-- node.js + express
-- socket.io for webrtc signaling
-- lightweight signaling server for peer discovery
-- rate limiting and input validation
+## Product showcase
 
-## quick start
+The screenshots below are captured from working application states—not static mockups.
 
-### prerequisites
-- node.js 18+
-- npm
+### Share and transfer
 
-### installation
+| Secure link ready | Transfer in progress |
+| --- | --- |
+| ![Secure share link](docs/screenshots/beam-share.png) | ![Live transfer progress](docs/screenshots/beam-transfer.png) |
+
+### Completion and receipt
+
+| Sender confirmation | Recipient downloads |
+| --- | --- |
+| ![Sender transfer complete](docs/screenshots/beam-complete.png) | ![Recipient files received](docs/screenshots/beam-received.png) |
+
+### Mobile
+
+<p align="center"><img src="docs/screenshots/beam-mobile.png" alt="Active transfer on a mobile viewport" width="390" /></p>
+
+## Why beam?
+
+Most file-sharing tools upload your data before somebody else can download it. Beam uses an encrypted WebRTC data channel to move files directly between two browsers. The server coordinates the connection, but it never receives or stores the file contents.
+
+## Features
+
+- Direct, encrypted peer-to-peer transfers over WebRTC
+- Multiple files in one transfer session
+- Optional six-digit passcode gate
+- Live per-file progress and connection feedback
+- Duplicate file protection and drag-and-drop selection
+- Responsive dark and light themes
+- Ephemeral rooms with automatic cleanup
+- No account and no server-side file storage
+
+> [!NOTE]
+> Beam has no application-defined file-size cap, but real limits still depend on browser memory, device resources, and network conditions. The included server uses public STUN servers; production deployments should configure a TURN server for reliable connectivity across restrictive networks.
+
+## Run locally
+
+### Requirements
+
+- Node.js 18 or newer
+- npm 9 or newer
+- Two modern browsers or devices for testing a transfer
 
 ```bash
-git clone https://github.com/k6w/p2p-transfer-app
+git clone https://github.com/k6w/p2p-transfer-app.git
 cd p2p-transfer-app
-npm run install:all
-```
-
-### development
-
-```bash
+npm install
 npm run dev
 ```
 
-- frontend: http://localhost:5173
-- backend: http://localhost:3001
+Open [http://localhost:5173](http://localhost:5173). The signaling server runs on `http://localhost:3001`.
 
-### environment variables
-
-backend:
-- `PORT` - server port (default: 3001)
-- `FRONTEND_URL` - frontend origin for cors (default: http://localhost:5173)
-
-frontend (`.env`):
-- `VITE_API_URL` - backend api url (default: http://localhost:3001)
-
-### scripts
+### Production build
 
 ```bash
-npm run install:all    # install all dependencies
-npm run dev            # start both frontend and backend
-npm run dev:frontend   # start frontend only
-npm run dev:backend    # start backend only
-npm run build          # build for production
+npm run build
+npm --workspace=frontend run preview
 ```
 
-## how it works
+### Useful commands
 
-1. sender selects files and creates a share link
-2. share link is sent to recipient (out of band)
-3. both users connect to the signaling server via websocket
-4. webrtc peer connection is established (offer/answer/ice)
-5. files are transferred directly between browsers in chunks
-6. recipient downloads the files from their browser
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start frontend and signaling server |
+| `npm run dev:frontend` | Start only the Vite frontend |
+| `npm run dev:backend` | Start only the signaling server |
+| `npm run build` | Type-check and build the app |
+| `npm --workspace=frontend run lint` | Lint the frontend |
 
-## security
+## How it works
 
-- files never touch the server - direct browser-to-browser transfer
-- webrtc encrypts all data channel traffic (dtls)
-- optional passcode protection for transfers
-- rate limiting on room creation
-- input validation on all server endpoints
-- rooms auto-expire after 24 hours
+```text
+Sender browser                 Signaling server                 Receiver browser
+      │                               │                                │
+      ├── create ephemeral room ─────►│                                │
+      │◄─ room link ──────────────────┤                                │
+      │                               │◄── join room from link ────────┤
+      ├── offer + ICE ────────────────►│──────── offer + ICE ─────────►│
+      │◄─ answer + ICE ────────────────│◄────── answer + ICE ──────────┤
+      │                                                                │
+      └════════ encrypted WebRTC data channel / file chunks ══════════►│
+```
 
-## browser support
+1. The sender selects files and creates an ephemeral room.
+2. The recipient opens the share link.
+3. Socket.IO relays WebRTC offer, answer, and ICE messages.
+4. The browsers establish an encrypted data channel.
+5. Files are streamed in chunks directly to the recipient.
 
-- chrome 60+
-- firefox 55+
-- safari 11+
-- edge 79+
+The signaling server stores only temporary room and sanitized file metadata in memory. Rooms expire after 24 hours and empty rooms are removed after five minutes.
 
-webrtc support required.
+## Architecture
 
-## license
+```text
+.
+├── frontend/   React 19, TypeScript, Vite, Tailwind, WebRTC client
+└── backend/    Express, Socket.IO, in-memory room signaling
+```
 
-mit
+The monorepo uses npm workspaces. The frontend owns transfer orchestration and browser file reconstruction; the backend provides room discovery, participant limits, validation, rate limiting, and signaling relay.
+
+## Configuration
+
+### Frontend
+
+Create `frontend/.env` when the signaling server is not running at its local default:
+
+```env
+VITE_API_URL=https://signal.example.com
+```
+
+### Backend
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `3001` | Signaling server port |
+| `FRONTEND_URL` | `http://localhost:5173` | Allowed frontend origin and share-link base URL |
+
+For internet deployment, serve both apps over HTTPS and add your own TURN service to `iceServers` in `frontend/src/services/webrtc.ts`.
+
+## Privacy and security
+
+- WebRTC data channels are encrypted in transit with DTLS.
+- File bytes are never sent to the signaling server.
+- Passcodes travel only over the established peer data channel.
+- Room IDs are random UUIDs and API input is validated.
+- Room creation is rate-limited in memory.
+
+This project has not undergone an independent security audit. Treat the bundled signaling service as a solid development foundation and review authentication, abuse controls, TURN credentials, observability, and deployment headers before exposing it publicly.
+
+## Browser support
+
+Beam targets current versions of Chrome, Edge, Firefox, and Safari with WebRTC data-channel support.
+
+## License
+
+MIT

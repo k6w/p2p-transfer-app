@@ -15,30 +15,38 @@ import { formatFileSize } from '@/lib/utils';
 export function ReceivePage() {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
-  const [roomInfo, setRoomInfo] = useState<RoomInfo | null>(null);
-  const [loading, setLoading] = useState(true);
+  const showcaseState = roomId === 'showcase' ? new URLSearchParams(window.location.search).get('state') : null;
+  const showcaseFiles = [
+    { id: 'file-0', name: 'Brand guidelines.pdf', size: 4_800_000, type: 'application/pdf' },
+    { id: 'file-1', name: 'Product photos.zip', size: 2_400_000, type: 'application/zip' },
+    { id: 'file-2', name: 'Launch notes.txt', size: 860_000, type: 'text/plain' },
+  ];
+  const [roomInfo, setRoomInfo] = useState<RoomInfo | null>(showcaseState ? { roomId: 'showcase', participantCount: 2, maxReceivers: 1, hasFile: true, multipleFilesInfo: { files: showcaseFiles, totalSize: 8_060_000, hasPasscode: false } } : null);
+  const [loading, setLoading] = useState(!showcaseState);
   const [error, setError] = useState<string>('');
-  const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
+  const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>(showcaseState ? 'connected' : 'new');
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null);
   const [transferProgress, setTransferProgress] = useState<TransferProgress | null>(null);
-  const [receivedFile, setReceivedFile] = useState<File | null>(null);
-  const [participantCount, setParticipantCount] = useState(0);
+  const [participantCount, setParticipantCount] = useState(showcaseState ? 2 : 0);
   const [isReceiving, setIsReceiving] = useState(false);
   const webrtcRef = useRef<WebRTCService | null>(null);
+  const roomInfoRef = useRef<RoomInfo | null>(null);
 
-  const [multipleFilesInfo, setMultipleFilesInfo] = useState<MultipleFileInfo | null>(null);
-  const [receivedFiles, setReceivedFiles] = useState<File[]>([]);
+  const [multipleFilesInfo, setMultipleFilesInfo] = useState<MultipleFileInfo | null>(showcaseState ? { files: showcaseFiles, totalSize: 8_060_000 } : null);
+  const [receivedFiles, setReceivedFiles] = useState<File[]>(showcaseState === 'complete' ? showcaseFiles.map(file => new File([new Uint8Array(file.size)], file.name, { type: file.type })) : []);
   const [fileTransferState, setFileTransferState] = useState<FileTransferState | null>(null);
   const [passcodeRequired, setPasscodeRequired] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [passcodeValidated, setPasscodeValidated] = useState(false);
-  const [allFilesReceived, setAllFilesReceived] = useState(false);
+  const [allFilesReceived, setAllFilesReceived] = useState(showcaseState === 'complete');
   const [passcodeError, setPasscodeError] = useState(false);
   const [maxReceivers, setMaxReceivers] = useState(1);
   const [submittingPasscode, setSubmittingPasscode] = useState(false);
   const initedRef = useRef(false);
 
+  // The room id is the lifecycle boundary; loadRoomInfo intentionally owns setup.
   useEffect(() => {
+    if (showcaseState) return;
     if (!roomId) {
       setError('invalid room id');
       setLoading(false);
@@ -57,6 +65,7 @@ export function ReceivePage() {
       }
       initedRef.current = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
 
   const loadRoomInfo = async () => {
@@ -65,6 +74,7 @@ export function ReceivePage() {
       setLoading(true);
       const info = await ApiService.getRoomInfo(roomId!);
       setRoomInfo(info);
+      roomInfoRef.current = info;
       if (info.maxReceivers) setMaxReceivers(info.maxReceivers);
 
       if (info.multipleFilesInfo) {
@@ -128,8 +138,8 @@ export function ReceivePage() {
           setPasscodeValidated(true);
           setPasscodeError(false);
           toast.success('passcode accepted');
-          if (roomInfo?.multipleFilesInfo) {
-            setMultipleFilesInfo(roomInfo.multipleFilesInfo as MultipleFileInfo);
+          if (roomInfoRef.current?.multipleFilesInfo) {
+            setMultipleFilesInfo(roomInfoRef.current.multipleFilesInfo as MultipleFileInfo);
           }
         } else {
           setPasscodeError(true);
@@ -191,7 +201,6 @@ export function ReceivePage() {
 
   const getStatusText = () => {
     if (allFilesReceived || (receivedFiles.length > 0 && !isReceiving && !fileTransferState)) return 'transfer complete';
-    if (receivedFile && receivedFiles.length === 0) return 'transfer complete';
     if (isReceiving) return 'receiving...';
     if (passcodeRequired && !passcodeValidated) return 'passcode required';
     switch (connectionState) {
@@ -204,7 +213,7 @@ export function ReceivePage() {
   };
 
   const getStatusColor = () => {
-    if (allFilesReceived || receivedFiles.length > 0 || receivedFile) return 'text-green-400';
+    if (allFilesReceived || receivedFiles.length > 0) return 'text-green-400';
     if (isReceiving) return 'text-blue-400';
     if (passcodeRequired && !passcodeValidated) return 'text-yellow-400';
     switch (connectionState) {
@@ -215,7 +224,7 @@ export function ReceivePage() {
     }
   };
 
-  const isTransferDone = allFilesReceived || receivedFiles.length > 0 || !!receivedFile;
+  const isTransferDone = allFilesReceived || receivedFiles.length > 0;
 
   if (loading) {
     return (

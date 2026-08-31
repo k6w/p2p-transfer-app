@@ -47,7 +47,6 @@ export class WebRTCService {
 
   private senderPasscode: string | null = null;
   private senderFiles: File[] | null = null;
-  private passcodeGateActive = false;
   private dataChannelReadyResolvers: Array<() => void> = [];
 
   public onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
@@ -83,13 +82,12 @@ export class WebRTCService {
   setSenderPasscode(passcode: string, files: File[]) {
     this.senderPasscode = passcode;
     this.senderFiles = files;
-    this.passcodeGateActive = true;
   }
 
   private setupSocketListeners() {
     this.socket.on('room-joined', ({ participantCount, fileInfo, multipleFilesInfo }) => {
+      this.onUserJoined?.(participantCount);
       if (multipleFilesInfo) {
-        this.multipleFilesInfo = multipleFilesInfo;
         this.onMultipleFilesInfoReceived?.(multipleFilesInfo);
         if (multipleFilesInfo.hasPasscode) {
           this.onPasscodeRequired?.();
@@ -143,7 +141,6 @@ export class WebRTCService {
     });
 
     this.socket.on('multiple-files-info-updated', (filesInfo: MultipleFileInfo) => {
-      this.multipleFilesInfo = filesInfo;
       this.onMultipleFilesInfoReceived?.(filesInfo);
       if (filesInfo.hasPasscode) {
         this.onPasscodeRequired?.();
@@ -234,15 +231,12 @@ export class WebRTCService {
   private fileWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private isLargeFile = false;
 
-  private multipleFilesInfo: MultipleFileInfo | null = null;
   private currentFileIndex = 0;
   private completedFiles: File[] = [];
-  private totalTransferred = 0;
   private isReceivingMultiple = false;
   private expectedTotalFiles = 0;
-  private isPasscodeValidated = false;
 
-  private handleDataChannelMessage(data: any) {
+  private handleDataChannelMessage(data: string | ArrayBuffer) {
     if (typeof data === 'string') {
       const message = JSON.parse(data);
 
@@ -253,7 +247,6 @@ export class WebRTCService {
 
       if (message.type === 'passcode-result') {
         const isValid = message.valid;
-        this.isPasscodeValidated = isValid;
         this.onPasscodeValidated?.(isValid);
         return;
       }
@@ -545,7 +538,7 @@ export class WebRTCService {
 
     let offset = 0;
 
-    const startMessage: Record<string, any> = {
+    const startMessage: Record<string, unknown> = {
       type: 'file-start',
       name: file.name,
       size: file.size,
@@ -644,7 +637,6 @@ export class WebRTCService {
   }
 
   setMultipleFilesInfo(filesInfo: MultipleFileInfo) {
-    this.multipleFilesInfo = filesInfo;
     if (this.roomId) {
       this.socket.emit('set-multiple-files-info', {
         roomId: this.roomId,
@@ -696,17 +688,13 @@ export class WebRTCService {
     this.receivedSize = 0;
     this.expectedFileName = '';
     this.expectedFileType = '';
-    this.multipleFilesInfo = null;
     this.currentFileIndex = 0;
     this.completedFiles = [];
-    this.totalTransferred = 0;
-    this.isPasscodeValidated = false;
     this.isReceivingMultiple = false;
     this.expectedTotalFiles = 0;
     this.cancelled = false;
     this.senderPasscode = null;
     this.senderFiles = null;
-    this.passcodeGateActive = false;
 
     if (this.fileWriter) {
       this.fileWriter.close().catch(() => {});

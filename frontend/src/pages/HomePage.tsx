@@ -1,518 +1,104 @@
-import { useState, useRef, useEffect } from 'react';
-import { Upload, Share2, FileText, Loader2, X, Lock, Files, Copy, Check, RotateCcw, Users, Minus, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, CheckCircle2, Copy, File as GenericFile, FileArchive, FileImage, FileText, Link2, Loader2, Lock, Plus, RotateCcw, ShieldCheck, UploadCloud, X, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
-import { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot } from '@/components/ui/input-otp';
 import { Checkbox } from '@/components/ui/checkbox';
+import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
+import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
 import { ApiService } from '@/services/api';
 import { WebRTCService } from '@/services/webrtc';
-import type { FileInfo, TransferProgress, MultipleFileInfo } from '@/services/webrtc';
+import type { MultipleFileInfo, TransferProgress } from '@/services/webrtc';
 import { formatFileSize } from '@/lib/utils';
 
+function TypeIcon({ type }: { type: string }) {
+  if (type.startsWith('image/')) return <FileImage />;
+  if (type.includes('zip') || type.includes('compressed')) return <FileArchive />;
+  if (type.includes('text') || type.includes('pdf')) return <FileText />;
+  return <GenericFile />;
+}
+
 export function HomePage() {
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [shareUrl, setShareUrl] = useState<string>('');
-  const [isCreatingRoom, setIsCreatingRoom] = useState(false);
-  const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
-  const [transferProgress, setTransferProgress] = useState<TransferProgress | null>(null);
-  const [participantCount, setParticipantCount] = useState(0);
-  const [isTransferring, setIsTransferring] = useState(false);
-  const [transferComplete, setTransferComplete] = useState(false);
-  const [usePasscode, setUsePasscode] = useState(false);
-  const [passcode, setPasscode] = useState('');
-  const [isDragging, setIsDragging] = useState(false);
+  const demo = new URLSearchParams(window.location.search).get('demo');
+  const demoFiles = demo ? [
+    new File([new Uint8Array(4_800_000)], 'Brand guidelines.pdf', { type: 'application/pdf' }),
+    new File([new Uint8Array(2_400_000)], 'Product photos.zip', { type: 'application/zip' }),
+    new File([new Uint8Array(860_000)], 'Launch notes.txt', { type: 'text/plain' }),
+  ] : [];
+  const [files, setFiles] = useState<File[]>(demoFiles);
+  const [shareUrl, setShareUrl] = useState(demo && demo !== 'ready' ? 'http://beam.local/r/7C4K-QP9M' : '');
+  const [creating, setCreating] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [protectedTransfer, setProtectedTransfer] = useState(Boolean(demo));
+  const [passcode, setPasscode] = useState(demo ? '482731' : '');
   const [copied, setCopied] = useState(false);
-  const [waitingForPasscode, setWaitingForPasscode] = useState(false);
-  const [maxReceivers, setMaxReceivers] = useState(1);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const webrtcRef = useRef<WebRTCService | null>(null);
-  const roomIdRef = useRef<string | null>(null);
+  const [participants, setParticipants] = useState(demo === 'transfer' || demo === 'complete' ? 2 : 1);
+  const [connection, setConnection] = useState<RTCPeerConnectionState>(demo === 'transfer' || demo === 'complete' ? 'connected' : 'new');
+  const [progress, setProgress] = useState<TransferProgress | null>(demo === 'transfer' || demo === 'complete' ? { transferred: demo === 'complete' ? 2_400_000 : 1_632_000, total: 2_400_000, percentage: demo === 'complete' ? 100 : 68, currentFileName: 'Product photos.zip' } : null);
+  const [complete, setComplete] = useState(demo === 'complete');
+  const [transferring, setTransferring] = useState(demo === 'transfer');
+  const [waitingForCode, setWaitingForCode] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rtcRef = useRef<WebRTCService | null>(null);
+  useEffect(() => () => rtcRef.current?.disconnect(), []);
 
-  useEffect(() => {
-    return () => {
-      if (webrtcRef.current) {
-        webrtcRef.current.disconnect();
-        webrtcRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
-    if (files.length > 0) {
-      setSelectedFiles(prev => {
-        const existing = new Set(prev.map(f => `${f.name}-${f.size}`));
-        const newFiles = files.filter(f => !existing.has(`${f.name}-${f.size}`));
-        return [...prev, ...newFiles];
-      });
-    }
+  const totalSize = files.reduce((sum, file) => sum + file.size, 0);
+  const addFiles = (incoming: File[]) => setFiles(current => {
+    const known = new Set(current.map(file => `${file.name}:${file.size}:${file.lastModified}`));
+    return [...current, ...incoming.filter(file => !known.has(`${file.name}:${file.size}:${file.lastModified}`))];
+  });
+  const begin = (rtc: WebRTCService) => {
+    setWaitingForCode(false); setTransferring(true);
+    if (files.length === 1) void rtc.sendFile(files[0]); else void rtc.sendMultipleFiles(files);
   };
-
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setIsDragging(false);
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length > 0) {
-      setSelectedFiles(prev => {
-        const existing = new Set(prev.map(f => `${f.name}-${f.size}`));
-        const newFiles = files.filter(f => !existing.has(`${f.name}-${f.size}`));
-        return [...prev, ...newFiles];
-      });
-    }
-  };
-
-  const removeFile = (index: number) => {
-    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const getTotalSize = () => {
-    return selectedFiles.reduce((total, file) => total + file.size, 0);
-  };
-
-  const createShareLink = async () => {
-    if (selectedFiles.length === 0) return;
-    if (usePasscode && passcode.length !== 6) {
-      toast.error('please enter a 6-digit passcode');
-      return;
-    }
-
-    setIsCreatingRoom(true);
+  const createLink = async () => {
+    if (!files.length || (protectedTransfer && passcode.length !== 6)) return;
+    setCreating(true);
     try {
-      const { roomId, shareUrl } = await ApiService.createRoom(maxReceivers);
-      setShareUrl(shareUrl);
-      roomIdRef.current = roomId;
-
-      const webrtc = new WebRTCService();
-      webrtcRef.current = webrtc;
-
-      const hasPasscode = usePasscode && passcode.length === 6;
-
-      if (hasPasscode) {
-        webrtc.setSenderPasscode(passcode, selectedFiles);
-      }
-
-      webrtc.onConnectionStateChange = (state) => {
-        setConnectionState(state);
+      const room = await ApiService.createRoom(1);
+      setShareUrl(room.shareUrl);
+      const rtc = new WebRTCService(); rtcRef.current = rtc;
+      if (protectedTransfer) rtc.setSenderPasscode(passcode, files);
+      rtc.onUserJoined = setParticipants; rtc.onUserLeft = setParticipants;
+      rtc.onConnectionStateChange = state => {
+        setConnection(state);
         if (state === 'connected') {
-          if (hasPasscode) {
-            setWaitingForPasscode(true);
-          } else {
-            setIsTransferring(true);
-            if (selectedFiles.length === 1) {
-              webrtc.sendFile(selectedFiles[0]);
-            } else {
-              webrtc.sendMultipleFiles(selectedFiles);
-            }
-          }
+          if (protectedTransfer) setWaitingForCode(true);
+          else begin(rtc);
         }
       };
-
-      webrtc.onPasscodeAccepted = () => {
-        setWaitingForPasscode(false);
-        setIsTransferring(true);
-      };
-
-      webrtc.onUserJoined = (count) => setParticipantCount(count);
-      webrtc.onUserLeft = (count) => setParticipantCount(count);
-
-      webrtc.onTransferProgress = (progress) => {
-        setTransferProgress(progress);
-        if (progress.percentage >= 100 && selectedFiles.length === 1) {
-          setIsTransferring(false);
-          setTransferComplete(true);
-          toast.success('transfer complete');
-        }
-      };
-
-      webrtc.onFileTransferStateChanged = (state) => {
-        if (state.completedFiles === state.totalFiles) {
-          setIsTransferring(false);
-          setTransferComplete(true);
-          toast.success(`all ${state.totalFiles} files transferred`);
-        }
-      };
-
-      webrtc.onError = (error) => {
-        toast.error(error);
-      };
-
-      await webrtc.joinRoom(roomId, true);
-
-      const multipleFileInfo: MultipleFileInfo = {
-        files: selectedFiles.map((file, index) => ({
-          id: `file-${index}`,
-          name: file.name,
-          size: file.size,
-          type: file.type,
-        })),
-        totalSize: getTotalSize(),
-        passcode: hasPasscode ? passcode : undefined,
-      };
-      webrtc.setMultipleFilesInfo(multipleFileInfo);
-    } catch (error) {
-      toast.error('failed to create share link. is the server running?');
-    } finally {
-      setIsCreatingRoom(false);
-    }
+      rtc.onPasscodeAccepted = () => begin(rtc);
+      rtc.onTransferProgress = value => { setProgress(value); if (files.length === 1 && value.percentage >= 100) { setTransferring(false); setComplete(true); } };
+      rtc.onFileTransferStateChanged = state => { if (state.totalFiles && state.completedFiles === state.totalFiles) { setTransferring(false); setComplete(true); } };
+      rtc.onError = toast.error;
+      await rtc.joinRoom(room.roomId, true);
+      const info: MultipleFileInfo = { files: files.map((file, index) => ({ id: `file-${index}`, name: file.name, size: file.size, type: file.type })), totalSize, passcode: protectedTransfer ? passcode : undefined };
+      rtc.setMultipleFilesInfo(info);
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not create a share link'); }
+    finally { setCreating(false); }
   };
+  const copyLink = async () => { try { await navigator.clipboard.writeText(shareUrl); setCopied(true); toast.success('Share link copied'); setTimeout(() => setCopied(false), 1800); } catch { toast.error('Copy failed — select the link manually'); } };
+  const reset = () => { rtcRef.current?.disconnect(); rtcRef.current = null; setFiles([]); setShareUrl(''); setPasscode(''); setProtectedTransfer(false); setProgress(null); setComplete(false); setTransferring(false); setConnection('new'); setParticipants(1); if (inputRef.current) inputRef.current.value = ''; };
 
-  const copyToClipboard = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      toast.success('link copied');
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error('failed to copy. select and copy manually.');
-    }
-  };
-
-  const cancelTransfer = () => {
-    if (webrtcRef.current) {
-      webrtcRef.current.cancelTransfer();
-    }
-    setIsTransferring(false);
-    toast('transfer cancelled');
-  };
-
-  const resetForm = () => {
-    setSelectedFiles([]);
-    setShareUrl('');
-    setConnectionState('new');
-    setTransferProgress(null);
-    setParticipantCount(0);
-    setIsTransferring(false);
-    setTransferComplete(false);
-    setUsePasscode(false);
-    setPasscode('');
-    setCopied(false);
-    setWaitingForPasscode(false);
-    setMaxReceivers(1);
-    if (webrtcRef.current) {
-      webrtcRef.current.disconnect();
-      webrtcRef.current = null;
-    }
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const getStatusText = () => {
-    if (transferComplete) return 'transfer complete';
-    if (waitingForPasscode) return 'waiting for recipient passcode...';
-    if (isTransferring) return 'transferring...';
-    switch (connectionState) {
-      case 'connecting': return 'connecting to recipient...';
-      case 'connected': return 'connected - transferring';
-      case 'disconnected': return 'disconnected';
-      case 'failed': return 'connection failed';
-      default: return 'waiting for recipient...';
-    }
-  };
-
-  const getStatusColor = () => {
-    if (transferComplete) return 'text-green-400';
-    if (waitingForPasscode) return 'text-yellow-400';
-    if (isTransferring) return 'text-blue-400';
-    switch (connectionState) {
-      case 'connected': return 'text-green-400';
-      case 'connecting': return 'text-yellow-400';
-      case 'failed': return 'text-red-400';
-      default: return 'text-muted-foreground';
-    }
-  };
-
-  return (
-    <div className="container mx-auto px-4 py-4 sm:py-8 max-w-2xl">
-      <div className="text-center mb-6 sm:mb-8">
-        <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold mb-2">p2p file transfer</h1>
-        <p className="text-sm sm:text-base text-muted-foreground px-2">
-          share files directly between browsers - no server storage, no size limits
-        </p>
-      </div>
-
-      {!shareUrl ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {selectedFiles.length > 1 ? <Files className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
-              {selectedFiles.length > 0
-                ? `${selectedFiles.length} file${selectedFiles.length > 1 ? 's' : ''} selected`
-                : 'select files'}
-            </CardTitle>
-            <CardDescription>
-              drag and drop or click to browse
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div
-              className={`border-2 border-dashed rounded-lg p-4 sm:p-6 lg:p-8 text-center transition-colors cursor-pointer touch-manipulation ${
-                isDragging
-                  ? 'border-primary bg-primary/5'
-                  : 'border-border hover:border-accent'
-              }`}
-              onDrop={handleDrop}
-              onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-              onDragEnter={() => setIsDragging(true)}
-              onDragLeave={() => setIsDragging(false)}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-              {selectedFiles.length > 0 ? (
-                <div className="space-y-2">
-                  <FileText className="h-8 w-8 sm:h-10 sm:w-10 mx-auto text-accent" />
-                  <p className="font-medium text-sm sm:text-base">
-                    {selectedFiles.length} file{selectedFiles.length > 1 ? 's' : ''} - {formatFileSize(getTotalSize())}
-                  </p>
-                  <p className="text-xs text-muted-foreground">drop more files or click to add</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Upload className="h-8 w-8 sm:h-10 sm:w-10 lg:h-12 lg:w-12 mx-auto text-muted-foreground" />
-                  <p className="text-base sm:text-lg font-medium px-2">
-                    {isDragging ? 'drop files here' : 'drop files here or tap to browse'}
-                  </p>
-                  <p className="text-xs sm:text-sm text-muted-foreground px-2">
-                    any file type, any size, multiple files
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {selectedFiles.length > 0 && (
-              <div className="mt-4 space-y-2 max-h-48 overflow-y-auto">
-                {selectedFiles.map((file, index) => (
-                  <div key={`${file.name}-${file.size}`} className="flex items-center justify-between p-3 sm:p-4 bg-muted rounded-lg">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <FileText className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium truncate">{file.name}</p>
-                        <p className="text-xs text-muted-foreground">{formatFileSize(file.size)}</p>
-                      </div>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="ml-2 h-8 w-8 p-0 flex-shrink-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeFile(index);
-                      }}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {selectedFiles.length > 0 && (
-              <div className="mt-6 space-y-4">
-                <div className="flex items-center space-x-3 p-2">
-                  <Checkbox
-                    id="use-passcode"
-                    checked={usePasscode}
-                    onCheckedChange={(checked) => setUsePasscode(checked === true)}
-                    className="h-5 w-5"
-                  />
-                  <label htmlFor="use-passcode" className="text-sm sm:text-base font-medium flex items-center gap-2 cursor-pointer">
-                    <Lock className="h-4 w-4" />
-                    protect with passcode
-                  </label>
-                </div>
-
-                {usePasscode && (
-                  <div className="space-y-3 px-2">
-                    <label className="text-sm sm:text-base font-medium block text-center">enter 6-digit passcode:</label>
-                    <div className="flex justify-center">
-                      <InputOTP maxLength={6} value={passcode} onChange={setPasscode}>
-                        <InputOTPGroup>
-                          <InputOTPSlot index={0} className="h-10 w-10 sm:h-12 sm:w-12" />
-                          <InputOTPSlot index={1} className="h-10 w-10 sm:h-12 sm:w-12" />
-                          <InputOTPSlot index={2} className="h-10 w-10 sm:h-12 sm:w-12" />
-                        </InputOTPGroup>
-                        <InputOTPSeparator />
-                        <InputOTPGroup>
-                          <InputOTPSlot index={3} className="h-10 w-10 sm:h-12 sm:w-12" />
-                          <InputOTPSlot index={4} className="h-10 w-10 sm:h-12 sm:w-12" />
-                          <InputOTPSlot index={5} className="h-10 w-10 sm:h-12 sm:w-12" />
-                        </InputOTPGroup>
-                      </InputOTP>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between p-2">
-                  <label className="text-sm sm:text-base font-medium flex items-center gap-2">
-                    <Users className="h-4 w-4" />
-                    max receivers
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 w-8 p-0"
-                      onClick={(e) => { e.stopPropagation(); setMaxReceivers(prev => Math.max(1, prev - 1)); }}
-                      disabled={maxReceivers <= 1}
-                    >
-                      <Minus className="h-3 w-3" />
-                    </Button>
-                    <span className="text-sm font-mono w-6 text-center">{maxReceivers}</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 w-8 p-0"
-                      onClick={(e) => { e.stopPropagation(); setMaxReceivers(prev => Math.min(50, prev + 1)); }}
-                      disabled={maxReceivers >= 50}
-                    >
-                      <Plus className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <Button
-                    onClick={createShareLink}
-                    disabled={isCreatingRoom || (usePasscode && passcode.length !== 6)}
-                    className="w-full h-12 text-base"
-                    size="lg"
-                  >
-                    {isCreatingRoom ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        creating link...
-                      </>
-                    ) : (
-                      <>
-                        <Share2 className="h-4 w-4 mr-2" />
-                        create share link
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => { setSelectedFiles([]); if (fileInputRef.current) fileInputRef.current.value = ''; }}
-                    className="w-full h-12 text-base"
-                  >
-                    clear files
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Share2 className="h-5 w-5" />
-                share link
-              </CardTitle>
-              <CardDescription>
-                send this to the recipient
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                <div
-                  className="p-3 sm:p-4 bg-muted rounded-lg break-all text-xs sm:text-sm font-mono cursor-pointer select-all"
-                  onClick={copyToClipboard}
-                >
-                  {shareUrl}
-                </div>
-                <div className="flex flex-col sm:flex-row gap-3 sm:gap-2">
-                  <Button onClick={copyToClipboard} className="flex-1 h-12 text-base">
-                    {copied ? <Check className="h-4 w-4 mr-2" /> : <Copy className="h-4 w-4 mr-2" />}
-                    {copied ? 'copied' : 'copy link'}
-                  </Button>
-                  <Button variant="outline" onClick={resetForm} className="h-12 text-base">
-                    <RotateCcw className="h-4 w-4 mr-2" />
-                    start over
-                  </Button>
-                </div>
-
-                {usePasscode && (
-                  <p className="text-xs text-muted-foreground text-center">
-                    passcode protected - share the code separately: <span className="font-mono font-bold">{passcode}</span>
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>transfer status</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">status:</span>
-                  <span className={`text-sm ${getStatusColor()}`}>
-                    {getStatusText()}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">participants:</span>
-                  <span className="text-sm text-muted-foreground">
-                    {participantCount}/{1 + maxReceivers}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">files:</span>
-                  <span className="text-sm text-muted-foreground">
-                    {selectedFiles.length} file{selectedFiles.length > 1 ? 's' : ''} ({formatFileSize(getTotalSize())})
-                  </span>
-                </div>
-
-                {transferProgress && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">progress:</span>
-                      <span className="text-sm text-muted-foreground">
-                        {transferProgress.percentage.toFixed(1)}%
-                      </span>
-                    </div>
-                    {transferProgress.currentFileName && selectedFiles.length > 1 && (
-                      <p className="text-xs text-muted-foreground truncate">
-                        sending: {transferProgress.currentFileName}
-                      </p>
-                    )}
-                    <Progress value={transferProgress.percentage} className="w-full" />
-                    <div className="text-xs text-muted-foreground text-center">
-                      {formatFileSize(transferProgress.transferred)} / {formatFileSize(transferProgress.total)}
-                    </div>
-                  </div>
-                )}
-
-                {isTransferring && (
-                  <Button variant="destructive" onClick={cancelTransfer} className="w-full">
-                    cancel transfer
-                  </Button>
-                )}
-
-                {transferComplete && (
-                  <Button variant="outline" onClick={resetForm} className="w-full">
-                    <RotateCcw className="h-4 w-4 mr-2" />
-                    send more files
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-    </div>
-  );
+  return <div className="home-page">
+    <section className="hero"><div className="eyebrow">Direct transfer</div><h1>Move files<br />between devices.</h1><p>Choose your files, share one temporary link, and keep this page open. The data moves directly between browsers.</p><div className="trust-row"><span><ShieldCheck /> Encrypted</span><span><Zap /> Peer to peer</span><span><Lock /> No storage</span></div><div className="session-note"><b>How it works</b><p>The signaling service introduces both browsers. After that, file data travels over a private WebRTC connection.</p></div></section>
+    <section className="transfer-card" aria-live="polite">
+      {!shareUrl ? <>
+        <button className={`drop-zone ${dragging ? 'is-dragging' : ''} ${files.length ? 'has-files' : ''}`} onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); addFiles(Array.from(event.dataTransfer.files)); }}>
+          <input ref={inputRef} type="file" multiple hidden onChange={event => addFiles(Array.from(event.target.files ?? []))} /><span className="upload-orbit"><UploadCloud /></span><strong>{dragging ? 'Drop to add files' : files.length ? 'Add more files' : 'Drop files here'}</strong><span>{files.length ? 'or choose more from your device' : 'or click to browse your device'}</span>{!files.length && <small>Any file type · Any size · Multiple files</small>}
+        </button>
+        {files.length > 0 && <div className="file-panel">
+          <div className="section-heading"><div><strong>Ready to send</strong><span>{files.length} {files.length === 1 ? 'file' : 'files'} · {formatFileSize(totalSize)}</span></div><button onClick={() => inputRef.current?.click()}><Plus /> Add files</button></div>
+          <div className="file-list">{files.map((file, index) => <div className="file-row" key={`${file.name}-${file.size}-${file.lastModified}`}><span className="file-icon"><TypeIcon type={file.type} /></span><div><strong>{file.name}</strong><span>{formatFileSize(file.size)} · {file.type || 'File'}</span></div><button aria-label={`Remove ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X /></button></div>)}</div>
+          <div className="security-option"><div><Checkbox id="protect" checked={protectedTransfer} onCheckedChange={value => setProtectedTransfer(value === true)} /><label htmlFor="protect"><Lock /><span><strong>Protect with a passcode</strong><small>The recipient must enter a 6-digit code</small></span></label></div>{protectedTransfer && <InputOTP maxLength={6} value={passcode} onChange={setPasscode}><InputOTPGroup>{[0,1,2,3,4,5].map(index => <InputOTPSlot key={index} index={index} />)}</InputOTPGroup></InputOTP>}</div>
+          <Button className="primary-action" onClick={createLink} disabled={creating || (protectedTransfer && passcode.length !== 6)}>{creating ? <><Loader2 className="animate-spin" /> Creating secure room…</> : <>Create secure link <ArrowRight /></>}</Button><p className="action-note"><ShieldCheck /> Your files never touch our server</p>
+        </div>}
+      </> : <div className="share-state">
+        <div className={`state-icon ${complete ? 'success' : ''}`}>{complete ? <CheckCircle2 /> : <Link2 />}</div><div className="state-copy"><span>{complete ? 'Transfer complete' : 'Your link is ready'}</span><h2>{complete ? 'Delivered, directly.' : 'Share it with your recipient'}</h2><p>{complete ? `${files.length} ${files.length === 1 ? 'file has' : 'files have'} arrived safely.` : 'Keep this tab open while your files transfer.'}</p></div>
+        {!complete && <div className="link-box"><span>{shareUrl}</span><Button onClick={copyLink}>{copied ? <Check /> : <Copy />}{copied ? 'Copied' : 'Copy link'}</Button></div>}
+        {protectedTransfer && !complete && <div className="code-callout"><Lock /><span>Passcode</span><strong>{passcode.slice(0,3)} {passcode.slice(3)}</strong><small>Share this separately</small></div>}
+        <div className="connection-panel"><div className="connection-top"><i className={connection === 'connected' ? 'connected' : ''} /><div><strong>{complete ? 'Transfer finished' : transferring ? 'Sending files…' : waitingForCode ? 'Recipient connected' : 'Waiting for recipient'}</strong><span>{waitingForCode ? 'Waiting for the passcode' : participants > 1 ? 'Secure connection established' : 'They’ll connect when they open the link'}</span></div><b>{progress ? `${Math.round(progress.percentage)}%` : ''}</b></div>{progress && <Progress value={progress.percentage} />}{progress && <div className="progress-meta"><span>{progress.currentFileName}</span><span>{formatFileSize(progress.transferred)} / {formatFileSize(progress.total)}</span></div>}</div>
+        <Button variant="outline" className="reset-action" onClick={reset}><RotateCcw /> {complete ? 'Send more files' : 'Start over'}</Button>
+      </div>}
+    </section>
+  </div>;
 }
