@@ -1,19 +1,20 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { io } from 'socket.io-client';
 
-const url = 'http://localhost:3921';
+// Point SIGNALING_URL at a running worker.js to hold it to the same tests.
+const url = process.env.SIGNALING_URL || 'http://localhost:3921';
 const sockets = [];
 let server;
 beforeAll(async () => {
-  server = Bun.spawn(['bun', `${import.meta.dir}/server.js`], { env: { ...process.env, PORT: '3921' }, stdout: 'ignore', stderr: 'ignore' });
+  if (!process.env.SIGNALING_URL) server = Bun.spawn(['bun', `${import.meta.dir}/server.js`], { env: { ...process.env, PORT: '3921' }, stdout: 'ignore', stderr: 'ignore' });
   for (let i = 0; i < 40 && !(await fetch(`${url}/health`).catch(() => null)); i++) await Bun.sleep(50);
 });
-afterAll(() => { sockets.forEach(socket => socket.disconnect()); server.kill(); });
+afterAll(() => { sockets.forEach(socket => socket.disconnect()); server?.kill(); });
 
-const connect = () => { const socket = io(url, { transports: ['websocket'], forceNew: true }); sockets.push(socket); return socket; };
+const connect = room => { const socket = io(url, { transports: ['websocket'], forceNew: true, query: { room } }); sockets.push(socket); return socket; };
 const next = (socket, event) => new Promise(resolve => socket.once(event, resolve));
 async function join(room, key) {
-  const socket = connect();
+  const socket = connect(room);
   socket.emit('join-room', room, key);
   return { socket, info: await Promise.race([next(socket, 'room-joined'), next(socket, 'error')]) };
 }
@@ -24,7 +25,7 @@ test('only the sender can offer or describe files; outsiders cannot reach the ro
   const { roomId, senderKey } = await create();
   const sender = await join(roomId, senderKey), recipient = await join(roomId);
   const offers = heard(recipient.socket, 'offer'), answers = heard(sender.socket, 'answer');
-  const outsider = connect();
+  const outsider = connect(roomId);
   await next(outsider, 'connect');
   outsider.emit('offer', { roomId, offer: 'evil' });
   outsider.emit('answer', { roomId, answer: 'evil' });

@@ -6,6 +6,8 @@
 
 Send files from your browser to theirs. No upload, no account.
 
+**[beam.drwn.net](https://beam.drwn.net)**
+
 <br>
 
 <img src="docs/screenshots/transfer.webp" alt="A real transfer filmed from both ends: files are dropped on the left, the link opens on the right, and one line of light fills on both screens until the files arrive" width="100%">
@@ -87,7 +89,7 @@ sequenceDiagram
 | Your files | Never sees them |
 | File names and sizes | Never sees them |
 | The passcode | Knows only that there is one |
-| The room | Keeps it in memory for up to 24 hours |
+| The room | Keeps it for up to 24 hours |
 
 ## What it cannot do
 
@@ -100,7 +102,9 @@ sequenceDiagram
 
 ## Put it online
 
-Host `frontend/dist/` as a static site that serves `index.html` for every path, and run `bun run start` in `backend/`. Serve both over HTTPS.
+**On Cloudflare**, the app and the signaling server run as one Worker. Put your own domain in `wrangler.jsonc` and in the `deploy` script in `package.json`, then run `bun run deploy`.
+
+**Anywhere else**, host `frontend/dist/` as a static site that serves `index.html` for every path, and run `bun run start` in `backend/`. Serve both over HTTPS.
 
 | Variable | For | Default | What it is |
 |---|---|---|---|
@@ -123,6 +127,7 @@ frontend/
   e2e/                     Browser transfers, screenshots and the film above
 backend/
   src/server.js            Rooms and introductions, all in memory
+  src/worker.js            The same, for Cloudflare Workers
 ```
 
 ## Credits

@@ -16,10 +16,12 @@
     "lint": "bun run --cwd frontend lint",
     "test": "bun run --cwd frontend test && bun run --cwd backend test",
     "e2e": "bun run --cwd frontend e2e",
+    "deploy": "VITE_API_URL=https://beam.drwn.net VITE_SITE_URL=https://beam.drwn.net bun run --cwd frontend build && wrangler deploy",
     "preview": "bun run --cwd frontend preview"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "wrangler": "^4.177.0"
   },
   "keywords": ["peer-to-peer", "file-transfer", "webrtc", "react", "nodejs"],
   "author": "",
