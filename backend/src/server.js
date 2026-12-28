@@ -80,17 +80,21 @@ app.post('/create-room', rateLimit, (req, res) => {
   }
 
   const roomId = uuidv4();
+  // Only the browser that made the room knows this. It is what makes a socket the sender.
+  const senderKey = uuidv4();
   rooms.set(roomId, {
     id: roomId,
+    senderKey,
+    senderId: null,
     participants: [],
     createdAt: new Date(),
-    fileInfo: null,
-    multipleFilesInfo: null,
+    hasPasscode: false,
     maxReceivers
   });
 
   res.json({
     roomId,
+    senderKey,
     shareUrl: `${FRONTEND_URL}/receive/${roomId}`,
     maxReceivers
   });
@@ -113,14 +117,12 @@ app.get('/room/:roomId', (req, res) => {
     roomId: room.id,
     participantCount: room.participants.length,
     maxReceivers: room.maxReceivers,
-    hasFile: !!(room.fileInfo || room.multipleFilesInfo),
-    fileInfo: room.fileInfo,
-    multipleFilesInfo: room.multipleFilesInfo
+    hasPasscode: room.hasPasscode
   });
 });
 
 io.on('connection', (socket) => {
-  socket.on('join-room', (roomId) => {
+  socket.on('join-room', (roomId, senderKey) => {
     if (!roomId || typeof roomId !== 'string' || !uuidValidate(roomId)) {
       socket.emit('error', 'invalid room id');
       return;
@@ -132,9 +134,16 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const maxTotal = 1 + room.maxReceivers;
-    if (room.participants.length >= maxTotal &&
-        !room.participants.find(p => p.id === socket.id)) {
+    const isSender = senderKey === room.senderKey;
+    if (isSender) {
+      // A sender who reconnects replaces their old socket, which may not have timed out yet.
+      room.participants = room.participants.filter(p => p.id !== room.senderId);
+      room.senderId = socket.id;
+    }
+
+    const receivers = room.participants.filter(p => p.id !== room.senderId);
+    if (!isSender && receivers.length >= room.maxReceivers &&
+        !receivers.find(p => p.id === socket.id)) {
       socket.emit('error', 'room is full');
       return;
     }
@@ -173,56 +182,34 @@ io.on('connection', (socket) => {
     socket.emit('room-joined', {
       roomId,
       participantCount: room.participants.length,
-      maxReceivers: room.maxReceivers,
-      fileInfo: room.fileInfo,
-      multipleFilesInfo: room.multipleFilesInfo
+      senderPresent: room.participants.some(p => p.id === room.senderId),
+      maxReceivers: room.maxReceivers
     });
   });
 
-  socket.on('set-file-info', ({ roomId, fileInfo }) => {
-    if (!roomId || !fileInfo) return;
+  // Runs the handler only for a socket that has joined the room it is talking about, in the role the event belongs to.
+  const onRoom = (event, role, handler) => socket.on(event, (payload) => {
+    const { roomId, ...data } = payload ?? {};
     const room = rooms.get(roomId);
-    if (room) {
-      room.fileInfo = {
-        name: String(fileInfo.name || '').slice(0, 500),
-        size: Number(fileInfo.size) || 0,
-        type: String(fileInfo.type || '').slice(0, 200)
-      };
-      socket.to(roomId).emit('file-info-updated', room.fileInfo);
-    }
+    if (!room || socketRoomMap.get(socket.id) !== roomId) return;
+    if (role !== 'any' && (role === 'sender') !== (room.senderId === socket.id)) return;
+    handler(room, data);
   });
 
-  socket.on('set-multiple-files-info', ({ roomId, filesInfo }) => {
-    if (!roomId || !filesInfo) return;
-    const room = rooms.get(roomId);
-    if (room && Array.isArray(filesInfo.files)) {
-      room.multipleFilesInfo = {
-        files: filesInfo.files.slice(0, 100).map((f, i) => ({
-          id: `file-${i}`,
-          name: String(f.name || '').slice(0, 500),
-          size: Number(f.size) || 0,
-          type: String(f.type || '').slice(0, 200)
-        })),
-        totalSize: Number(filesInfo.totalSize) || 0,
-        hasPasscode: !!filesInfo.passcode
-      };
-      socket.to(roomId).emit('multiple-files-info-updated', room.multipleFilesInfo);
-    }
+  onRoom('describe-room', 'sender', (room, { hasPasscode }) => {
+    room.hasPasscode = hasPasscode === true;
   });
 
-  socket.on('offer', ({ roomId, offer }) => {
-    if (!roomId || !offer) return;
-    socket.to(roomId).emit('offer', { offer, senderId: socket.id });
+  onRoom('offer', 'sender', (room, { offer }) => {
+    if (offer) socket.to(room.id).emit('offer', { offer, senderId: socket.id });
   });
 
-  socket.on('answer', ({ roomId, answer }) => {
-    if (!roomId || !answer) return;
-    socket.to(roomId).emit('answer', { answer, senderId: socket.id });
+  onRoom('answer', 'receiver', (room, { answer }) => {
+    if (answer) socket.to(room.id).emit('answer', { answer, senderId: socket.id });
   });
 
-  socket.on('ice-candidate', ({ roomId, candidate }) => {
-    if (!roomId || !candidate) return;
-    socket.to(roomId).emit('ice-candidate', { candidate, senderId: socket.id });
+  onRoom('ice-candidate', 'any', (room, { candidate }) => {
+    if (candidate) socket.to(room.id).emit('ice-candidate', { candidate, senderId: socket.id });
   });
 
   socket.on('disconnect', () => {

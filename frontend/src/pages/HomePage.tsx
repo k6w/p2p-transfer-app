@@ -1,104 +1,175 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, CheckCircle2, Copy, File as GenericFile, FileArchive, FileImage, FileText, Link2, Loader2, Lock, Plus, RotateCcw, ShieldCheck, UploadCloud, X, Zap } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
-import { Progress } from '@/components/ui/progress';
-import { toast } from 'sonner';
-import { ApiService } from '@/services/api';
-import { WebRTCService } from '@/services/webrtc';
-import type { MultipleFileInfo, TransferProgress } from '@/services/webrtc';
-import { formatFileSize } from '@/lib/utils';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowCounterClockwiseIcon, CheckIcon, CopyIcon, LinkSimpleIcon, LockSimpleIcon, LockSimpleOpenIcon, PlusIcon, ShareNetworkIcon, XIcon } from '@phosphor-icons/react';
+import { FileList } from '@/components/FileList';
+import { Passcode } from '@/components/Passcode';
+import { Stage } from '@/components/Stage';
+import { sendDemo } from '@/lib/demo';
+import { countFiles, currentFile, formatSize, share } from '@/lib/format';
+import { totalOf } from '@/lib/transfer';
+import { SendSession, type SendState } from '@/services/session';
 
-function TypeIcon({ type }: { type: string }) {
-  if (type.startsWith('image/')) return <FileImage />;
-  if (type.includes('zip') || type.includes('compressed')) return <FileArchive />;
-  if (type.includes('text') || type.includes('pdf')) return <FileText />;
-  return <GenericFile />;
-}
+const newCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+const identity = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+const canShare = typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches;
 
 export function HomePage() {
-  const demo = new URLSearchParams(window.location.search).get('demo');
-  const demoFiles = demo ? [
-    new File([new Uint8Array(4_800_000)], 'Brand guidelines.pdf', { type: 'application/pdf' }),
-    new File([new Uint8Array(2_400_000)], 'Product photos.zip', { type: 'application/zip' }),
-    new File([new Uint8Array(860_000)], 'Launch notes.txt', { type: 'text/plain' }),
-  ] : [];
-  const [files, setFiles] = useState<File[]>(demoFiles);
-  const [shareUrl, setShareUrl] = useState(demo && demo !== 'ready' ? 'http://beam.local/r/7C4K-QP9M' : '');
+  const [demo] = useState(sendDemo);
+  const [files, setFiles] = useState<File[]>(demo?.files ?? []);
+  const [code, setCode] = useState<string | null>(demo?.code ?? null);
+  const [url, setUrl] = useState(demo?.url ?? '');
+  const [sent, setSent] = useState<SendState | null>(demo?.send ?? null);
   const [creating, setCreating] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [protectedTransfer, setProtectedTransfer] = useState(Boolean(demo));
-  const [passcode, setPasscode] = useState(demo ? '482731' : '');
+  const [problem, setProblem] = useState('');
+  const [over, setOver] = useState(false);
+  const [pulse, setPulse] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [participants, setParticipants] = useState(demo === 'transfer' || demo === 'complete' ? 2 : 1);
-  const [connection, setConnection] = useState<RTCPeerConnectionState>(demo === 'transfer' || demo === 'complete' ? 'connected' : 'new');
-  const [progress, setProgress] = useState<TransferProgress | null>(demo === 'transfer' || demo === 'complete' ? { transferred: demo === 'complete' ? 2_400_000 : 1_632_000, total: 2_400_000, percentage: demo === 'complete' ? 100 : 68, currentFileName: 'Product photos.zip' } : null);
-  const [complete, setComplete] = useState(demo === 'complete');
-  const [transferring, setTransferring] = useState(demo === 'transfer');
-  const [waitingForCode, setWaitingForCode] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const rtcRef = useRef<WebRTCService | null>(null);
-  useEffect(() => () => rtcRef.current?.disconnect(), []);
+  const input = useRef<HTMLInputElement>(null);
+  const session = useRef<SendSession | null>(null);
+  const total = totalOf(files);
+  const choosing = !url && !creating;
 
-  const totalSize = files.reduce((sum, file) => sum + file.size, 0);
-  const addFiles = (incoming: File[]) => setFiles(current => {
-    const known = new Set(current.map(file => `${file.name}:${file.size}:${file.lastModified}`));
-    return [...current, ...incoming.filter(file => !known.has(`${file.name}:${file.size}:${file.lastModified}`))];
-  });
-  const begin = (rtc: WebRTCService) => {
-    setWaitingForCode(false); setTransferring(true);
-    if (files.length === 1) void rtc.sendFile(files[0]); else void rtc.sendMultipleFiles(files);
-  };
-  const createLink = async () => {
-    if (!files.length || (protectedTransfer && passcode.length !== 6)) return;
+  useEffect(() => () => session.current?.close(), []);
+
+  const active = Boolean(url) && sent?.step !== 'done';
+  useEffect(() => {
+    if (!active || demo) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  }, [active, demo]);
+
+  // The whole window takes files: dropped or pasted.
+  useEffect(() => {
+    const add = (incoming: File[]) => {
+      if (!incoming.length) return;
+      setProblem('');
+      setPulse(value => value + 1);
+      setFiles(current => {
+        const known = new Set(current.map(identity));
+        return [...current, ...incoming.filter(file => !known.has(identity(file)))];
+      });
+    };
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files');
+    const dragover = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = choosing ? 'copy' : 'none';
+      setOver(choosing);
+    };
+    const dragleave = (event: DragEvent) => { if (!event.relatedTarget) setOver(false); };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setOver(false);
+      if (!choosing) return;
+      const items = Array.from(event.dataTransfer!.items);
+      const folders = items.filter(item => item.webkitGetAsEntry?.()?.isDirectory);
+      add(items.filter(item => item.kind === 'file' && !folders.includes(item)).map(item => item.getAsFile()!).filter(Boolean));
+      if (folders.length) setProblem('Folders can’t be sent. Zip it first.');
+    };
+    const paste = (event: ClipboardEvent) => { if (choosing) add(Array.from(event.clipboardData?.files ?? [])); };
+    const field = input.current;
+    const change = () => { add(Array.from(field?.files ?? [])); if (field) field.value = ''; };
+    addEventListener('dragover', dragover);
+    addEventListener('dragleave', dragleave);
+    addEventListener('drop', drop);
+    addEventListener('paste', paste);
+    field?.addEventListener('change', change);
+    return () => {
+      removeEventListener('dragover', dragover);
+      removeEventListener('dragleave', dragleave);
+      removeEventListener('drop', drop);
+      removeEventListener('paste', paste);
+      field?.removeEventListener('change', change);
+    };
+  }, [choosing]);
+
+  const create = async () => {
     setCreating(true);
+    setProblem('');
+    const next = session.current = new SendSession(files, code, state => {
+      setSent(state);
+      if (state.step === 'done') setPulse(value => value + 1);
+    });
     try {
-      const room = await ApiService.createRoom(1);
-      setShareUrl(room.shareUrl);
-      const rtc = new WebRTCService(); rtcRef.current = rtc;
-      if (protectedTransfer) rtc.setSenderPasscode(passcode, files);
-      rtc.onUserJoined = setParticipants; rtc.onUserLeft = setParticipants;
-      rtc.onConnectionStateChange = state => {
-        setConnection(state);
-        if (state === 'connected') {
-          if (protectedTransfer) setWaitingForCode(true);
-          else begin(rtc);
-        }
-      };
-      rtc.onPasscodeAccepted = () => begin(rtc);
-      rtc.onTransferProgress = value => { setProgress(value); if (files.length === 1 && value.percentage >= 100) { setTransferring(false); setComplete(true); } };
-      rtc.onFileTransferStateChanged = state => { if (state.totalFiles && state.completedFiles === state.totalFiles) { setTransferring(false); setComplete(true); } };
-      rtc.onError = toast.error;
-      await rtc.joinRoom(room.roomId, true);
-      const info: MultipleFileInfo = { files: files.map((file, index) => ({ id: `file-${index}`, name: file.name, size: file.size, type: file.type })), totalSize, passcode: protectedTransfer ? passcode : undefined };
-      rtc.setMultipleFilesInfo(info);
-    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not create a share link'); }
-    finally { setCreating(false); }
+      const link = await next.start();
+      if (session.current === next) setUrl(link);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Something went wrong. Try again.');
+    } finally { setCreating(false); }
   };
-  const copyLink = async () => { try { await navigator.clipboard.writeText(shareUrl); setCopied(true); toast.success('Share link copied'); setTimeout(() => setCopied(false), 1800); } catch { toast.error('Copy failed — select the link manually'); } };
-  const reset = () => { rtcRef.current?.disconnect(); rtcRef.current = null; setFiles([]); setShareUrl(''); setPasscode(''); setProtectedTransfer(false); setProgress(null); setComplete(false); setTransferring(false); setConnection('new'); setParticipants(1); if (inputRef.current) inputRef.current.value = ''; };
 
-  return <div className="home-page">
-    <section className="hero"><div className="eyebrow">Direct transfer</div><h1>Move files<br />between devices.</h1><p>Choose your files, share one temporary link, and keep this page open. The data moves directly between browsers.</p><div className="trust-row"><span><ShieldCheck /> Encrypted</span><span><Zap /> Peer to peer</span><span><Lock /> No storage</span></div><div className="session-note"><b>How it works</b><p>The signaling service introduces both browsers. After that, file data travels over a private WebRTC connection.</p></div></section>
-    <section className="transfer-card" aria-live="polite">
-      {!shareUrl ? <>
-        <button className={`drop-zone ${dragging ? 'is-dragging' : ''} ${files.length ? 'has-files' : ''}`} onClick={() => inputRef.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); addFiles(Array.from(event.dataTransfer.files)); }}>
-          <input ref={inputRef} type="file" multiple hidden onChange={event => addFiles(Array.from(event.target.files ?? []))} /><span className="upload-orbit"><UploadCloud /></span><strong>{dragging ? 'Drop to add files' : files.length ? 'Add more files' : 'Drop files here'}</strong><span>{files.length ? 'or choose more from your device' : 'or click to browse your device'}</span>{!files.length && <small>Any file type · Any size · Multiple files</small>}
-        </button>
-        {files.length > 0 && <div className="file-panel">
-          <div className="section-heading"><div><strong>Ready to send</strong><span>{files.length} {files.length === 1 ? 'file' : 'files'} · {formatFileSize(totalSize)}</span></div><button onClick={() => inputRef.current?.click()}><Plus /> Add files</button></div>
-          <div className="file-list">{files.map((file, index) => <div className="file-row" key={`${file.name}-${file.size}-${file.lastModified}`}><span className="file-icon"><TypeIcon type={file.type} /></span><div><strong>{file.name}</strong><span>{formatFileSize(file.size)} · {file.type || 'File'}</span></div><button aria-label={`Remove ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X /></button></div>)}</div>
-          <div className="security-option"><div><Checkbox id="protect" checked={protectedTransfer} onCheckedChange={value => setProtectedTransfer(value === true)} /><label htmlFor="protect"><Lock /><span><strong>Protect with a passcode</strong><small>The recipient must enter a 6-digit code</small></span></label></div>{protectedTransfer && <InputOTP maxLength={6} value={passcode} onChange={setPasscode}><InputOTPGroup>{[0,1,2,3,4,5].map(index => <InputOTPSlot key={index} index={index} />)}</InputOTPGroup></InputOTP>}</div>
-          <Button className="primary-action" onClick={createLink} disabled={creating || (protectedTransfer && passcode.length !== 6)}>{creating ? <><Loader2 className="animate-spin" /> Creating secure room…</> : <>Create secure link <ArrowRight /></>}</Button><p className="action-note"><ShieldCheck /> Your files never touch our server</p>
-        </div>}
-      </> : <div className="share-state">
-        <div className={`state-icon ${complete ? 'success' : ''}`}>{complete ? <CheckCircle2 /> : <Link2 />}</div><div className="state-copy"><span>{complete ? 'Transfer complete' : 'Your link is ready'}</span><h2>{complete ? 'Delivered, directly.' : 'Share it with your recipient'}</h2><p>{complete ? `${files.length} ${files.length === 1 ? 'file has' : 'files have'} arrived safely.` : 'Keep this tab open while your files transfer.'}</p></div>
-        {!complete && <div className="link-box"><span>{shareUrl}</span><Button onClick={copyLink}>{copied ? <Check /> : <Copy />}{copied ? 'Copied' : 'Copy link'}</Button></div>}
-        {protectedTransfer && !complete && <div className="code-callout"><Lock /><span>Passcode</span><strong>{passcode.slice(0,3)} {passcode.slice(3)}</strong><small>Share this separately</small></div>}
-        <div className="connection-panel"><div className="connection-top"><i className={connection === 'connected' ? 'connected' : ''} /><div><strong>{complete ? 'Transfer finished' : transferring ? 'Sending files…' : waitingForCode ? 'Recipient connected' : 'Waiting for recipient'}</strong><span>{waitingForCode ? 'Waiting for the passcode' : participants > 1 ? 'Secure connection established' : 'They’ll connect when they open the link'}</span></div><b>{progress ? `${Math.round(progress.percentage)}%` : ''}</b></div>{progress && <Progress value={progress.percentage} />}{progress && <div className="progress-meta"><span>{progress.currentFileName}</span><span>{formatFileSize(progress.transferred)} / {formatFileSize(progress.total)}</span></div>}</div>
-        <Button variant="outline" className="reset-action" onClick={reset}><RotateCcw /> {complete ? 'Send more files' : 'Start over'}</Button>
-      </div>}
-    </section>
-  </div>;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setProblem('');
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch { setProblem('Copying is blocked here. Select the link instead.'); }
+  };
+
+  const reset = () => {
+    session.current?.close();
+    session.current = null;
+    setFiles([]); setCode(null); setUrl(''); setSent(null); setProblem('');
+  };
+
+  const choose = () => input.current?.click();
+  const picker = <input ref={input} type="file" multiple hidden />;
+  const error = problem && <p className="problem" role="alert">{problem}</p>;
+  const step = url ? sent?.step ?? 'link' : null;
+
+  let stage: ReactNode;
+  if (!files.length) {
+    stage = <Stage say={over ? 'Let go.' : 'Drop it.'} head={.16} follow power={over ? 2.1 : 1} pulse={pulse}>
+      <div className="row"><button className="primary" onClick={choose}><PlusIcon />Choose files</button><p>Straight to them. Nothing uploaded.</p></div>{error}
+    </Stage>;
+  } else if (!step) {
+    stage = <Stage say={over ? 'Let go.' : `${countFiles(files.length)}.`} head={.3} raised follow={over} power={over ? 2.1 : 1} pulse={pulse}>
+      <div className="split">
+        <FileList files={files} action={(file, index) => <button disabled={creating} aria-label={`Remove ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><XIcon /></button>} />
+        <div className="side">
+          {code && <Passcode code={code} />}
+          <div className="row">
+            <button className="primary" onClick={create} disabled={creating}><LinkSimpleIcon />{creating ? 'Creating…' : 'Create link'}</button>
+            <button className="secondary" onClick={choose} disabled={creating}><PlusIcon />Add files</button>
+            <button className="secondary" onClick={() => setCode(code ? null : newCode())} disabled={creating}>{code ? <LockSimpleOpenIcon /> : <LockSimpleIcon />}{code ? 'Remove passcode' : 'Add passcode'}</button>
+          </div>{error}
+        </div>
+      </div>
+    </Stage>;
+  } else if (step === 'link') {
+    stage = <Stage say="Send the link." head={.3} reach={1} raised>
+      <div className="handover">
+        <div className="tray">
+          <input className="link" readOnly value={url} aria-label="Link" onFocus={event => event.target.select()} />
+          <button className="primary" onClick={copy}>{copied ? <CheckIcon /> : <CopyIcon />}{copied ? 'Copied' : 'Copy link'}</button>
+        </div>
+        <div className="row">
+          {canShare && <button className="secondary" onClick={() => { navigator.share({ url }).catch(() => {}); }}><ShareNetworkIcon />Share</button>}
+          <button className="secondary" onClick={reset}><XIcon />Cancel</button>
+          <p>Keep this tab open.</p>
+          {code && <Passcode code={code} />}
+        </div>{error}
+      </div>
+    </Stage>;
+  } else if (step === 'code') {
+    stage = <Stage say="They’re here." head={.5} reach={1} raised>
+      <div className="handover"><Passcode code={code!} /><p>Waiting for them to enter it.</p></div>
+    </Stage>;
+  } else if (step === 'sending') {
+    const received = sent!.received;
+    stage = <Stage say="Sending" head={0} progress={share(received, total)} reach={1}>
+      <div className="row ends"><p className="now">{currentFile(files, received)?.name}</p><p className="count">{formatSize(received)} of {formatSize(total)}</p></div>
+    </Stage>;
+  } else if (step === 'done') {
+    stage = <Stage say="They have it." head={1} power={1.25} pulse={pulse}>
+      <div className="row"><button className="primary" onClick={reset}><PlusIcon />Send more</button></div>
+    </Stage>;
+  } else {
+    stage = <Stage say="It broke." head={1} broken>
+      <div className="row"><button className="primary" onClick={reset}><ArrowCounterClockwiseIcon />Start over</button><p>{sent?.reason}</p></div>
+    </Stage>;
+  }
+  return <>{picker}{stage}</>;
 }

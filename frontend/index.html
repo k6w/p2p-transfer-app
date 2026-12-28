@@ -2,12 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Share files directly between browsers using peer-to-peer WebRTC. No server storage, no size limits." />
-    <title>p2p file transfer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Beam</title>
+    <meta name="description" content="Send files straight from your browser to theirs. No upload, no account." />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Beam" />
+    <meta property="og:title" content="Beam. Files, straight across." />
+    <meta property="og:description" content="From one browser to the other. Nothing uploaded." />
+    <meta property="og:image" content="%SITE_URL%/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
-  <body>
+  <body style="background:#000">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
