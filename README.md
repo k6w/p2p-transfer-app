@@ -132,4 +132,4 @@ backend/
 
 ## License
 
-MIT
+[MIT](LICENSE)
