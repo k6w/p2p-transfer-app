@@ -34,7 +34,7 @@ export class Connection {
     this.roomId = roomId;
     this.role = role;
     this.events = events;
-    this.socket = io(SIGNALING_URL);
+    this.socket = io(SIGNALING_URL, { transports: ['websocket'], query: { room: roomId } });
     // Also runs after a dropped signaling connection. A recipient who is already connected has no need to rejoin.
     this.socket.on('connect', () => { if (role === 'sender' || !this.isOpen) this.socket.emit('join-room', roomId, senderKey); });
     this.socket.on('room-joined', ({ participantCount, senderPresent }) => {

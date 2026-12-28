@@ -1,12 +1,15 @@
 /* Real transfers between two browser pages, compared byte for byte.
-   Needs Chromium once: `bunx playwright-core install chromium-headless-shell`. */
+   Needs Chromium once: `bunx playwright-core install chromium-headless-shell`.
+   Set BEAM_URL to test a deployed Beam instead of a local one. */
 import { chromium, type Browser, type Page } from 'playwright-core';
 
 const API = 3901, WEB = 5901;
-const url = `http://localhost:${WEB}`;
+const live = process.env.BEAM_URL?.replace(/\/$/, '');
+const url = live ?? `http://localhost:${WEB}`;
+const api = live ?? `http://localhost:${API}`;
 const root = `${import.meta.dir}/../..`;
 const quiet = { stdout: 'ignore', stderr: 'inherit' } as const;
-const servers = [
+const servers = live ? [] : [
   Bun.spawn(['bun', 'src/server.js'], { cwd: `${root}/backend`, env: { ...process.env, PORT: `${API}`, FRONTEND_URL: url }, ...quiet }),
   Bun.spawn(['bun', 'x', 'vite', '--port', `${WEB}`, '--strictPort'], { cwd: `${root}/frontend`, env: { ...process.env, VITE_API_URL: `http://localhost:${API}` }, ...quiet }),
 ];
@@ -71,7 +74,7 @@ const scenarios: Record<string, (browser: Browser) => Promise<void>> = {
   async 'passcode: wrong, then right'(browser) {
     const { sender, recipient } = await pages(browser), files = [{ name: 'a.bin', buffer: random(700_000) }, { name: 'b.bin', buffer: random(1_300_000) }];
     const { link, code } = await share(sender, files, true);
-    const room = await (await fetch(link.replace(`${url}/receive`, `http://localhost:${API}/room`))).text();
+    const room = await (await fetch(link.replace(`${url}/receive`, `${api}/room`))).text();
     if (room.includes('a.bin')) throw new Error('the server knows a protected file name');
     await recipient.goto(link);
     await recipient.getByLabel('Six-digit passcode').fill(code === '000000' ? '111111' : '000000');
@@ -109,7 +112,7 @@ let failed = 0;
 // Headless pages cannot resolve the .local names Chromium hides local addresses behind.
 const browser = await chromium.launch({ args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
 try {
-  await until(async () => (await fetch(`http://localhost:${API}/health`)).ok && (await fetch(url)).ok);
+  await until(async () => (await fetch(`${api}/health`)).ok && (await fetch(url)).ok);
   await Promise.all(Object.entries(scenarios).map(async ([name, run]) => {
     try { await run(browser); console.log(`pass  ${name}`); }
     catch (error) { failed += 1; console.error(`FAIL  ${name}\n`, error); }
