@@ -1,64 +1,27 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-
-export interface CreateRoomResponse {
-  roomId: string;
-  shareUrl: string;
-  maxReceivers: number;
-}
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 export interface RoomInfo {
-  roomId: string;
   participantCount: number;
-  maxReceivers: number;
-  hasFile: boolean;
-  fileInfo?: {
-    name: string;
-    size: number;
-    type: string;
-  };
-  multipleFilesInfo?: {
-    files: Array<{
-      id: string;
-      name: string;
-      size: number;
-      type: string;
-    }>;
-    totalSize: number;
-    hasPasscode: boolean;
-  };
+  hasPasscode: boolean;
 }
 
-export class ApiService {
-  static async createRoom(maxReceivers = 1): Promise<CreateRoomResponse> {
-    const response = await fetch(`${API_BASE_URL}/create-room`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ maxReceivers }),
-    });
+/** The link is wrong or has expired, as opposed to the server being unreachable. */
+export class RoomGone extends Error {}
 
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Failed to create room');
-    }
+export async function createRoom(): Promise<{ roomId: string; senderKey: string; shareUrl: string }> {
+  const response = await fetch(`${API_URL}/create-room`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ maxReceivers: 1 }),
+  });
+  if (response.status === 429) throw new Error('Too many links at once. Wait a minute and try again.');
+  if (!response.ok) throw new Error('Beam is full right now. Try again in a minute.');
+  return response.json();
+}
 
-    return response.json();
-  }
-
-  static async getRoomInfo(roomId: string): Promise<RoomInfo> {
-    const response = await fetch(`${API_BASE_URL}/room/${encodeURIComponent(roomId)}`);
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        throw new Error('Room not found or expired');
-      }
-      if (response.status === 400) {
-        throw new Error('Invalid room link');
-      }
-      throw new Error('Failed to get room info');
-    }
-
-    return response.json();
-  }
+export async function getRoom(roomId: string): Promise<RoomInfo> {
+  const response = await fetch(`${API_URL}/room/${encodeURIComponent(roomId)}`);
+  if (response.status === 404 || response.status === 400) throw new RoomGone();
+  if (!response.ok) throw new Error('unavailable');
+  return response.json();
 }

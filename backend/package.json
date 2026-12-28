@@ -5,8 +5,9 @@
   "main": "src/server.js",
   "type": "module",
   "scripts": {
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
+    "dev": "bun --watch src/server.js",
+    "start": "bun src/server.js",
+    "test": "bun test",
     "build": "echo \"Backend build complete\""
   },
   "dependencies": {
@@ -15,10 +16,10 @@
     "cors": "^2.8.5",
     "uuid": "^9.0.1"
   },
-  "devDependencies": {
-    "nodemon": "^3.0.2"
-  },
   "keywords": ["signaling", "webrtc", "socket.io", "express"],
   "author": "",
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
+  }
 }
