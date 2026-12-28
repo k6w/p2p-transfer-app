@@ -1,153 +1,134 @@
 <div align="center">
 
-# beam
+# Beam
 
-### Direct file transfer, without the upload step.
+**Files, straight across.**
 
-A fast, private browser-to-browser file transfer built with WebRTC.
+Send files from your browser to theirs. No upload, no account.
 
-[Features](#features) · [Run locally](#run-locally) · [How it works](#how-it-works) · [Configuration](#configuration)
+<br>
+
+<img src="docs/screenshots/transfer.webp" alt="A real transfer filmed from both ends: files are dropped on the left, the link opens on the right, and one line of light fills on both screens until the files arrive" width="100%">
+
+<sub>A real 124 MB transfer between two browsers on one computer. You on the left, them on the right.</sub>
 
 </div>
 
-![Files selected and protected with a passcode](docs/screenshots/beam-ready.png)
+<br>
 
-## Product showcase
+Drop your files, send the link, and watch the line fill. It shows what has actually arrived, not what has been sent, so when it reaches the other side, they have it.
 
-The screenshots below are captured from working application states—not static mockups.
+## What it does
 
-### Share and transfer
+- **Goes straight to them.** Files travel browser to browser over WebRTC, encrypted on the way. No server stores them.
+- **Arrives whole.** Every file is checked against its full size before Beam calls it received.
+- **Takes a passcode.** One click adds a six-digit code. Five wrong tries close the link.
+- **Survives a reload.** If they close the tab halfway, the same link starts again.
+- **Works on a phone.** Same link, same line, nothing to install.
 
-| Secure link ready | Transfer in progress |
-| --- | --- |
-| ![Secure share link](docs/screenshots/beam-share.png) | ![Live transfer progress](docs/screenshots/beam-transfer.png) |
+| | |
+|:---:|:---:|
+| <img src="docs/screenshots/many.webp" alt="24 files ready to send, in a scrolling list with an icon for each file type"> | <img src="docs/screenshots/link.webp" alt="The link to share, with a copy button and the passcode"> |
+| Drop as many as you like | Send the link |
+| <img src="docs/screenshots/their-code.webp" alt="The recipient is asked for the six-digit passcode"> | <img src="docs/screenshots/their-done.webp" alt="The files have arrived, with buttons to save them"> |
+| They enter the code | It's theirs |
 
-### Completion and receipt
+<div align="center">
+<br>
+<img src="docs/screenshots/phones.webp" alt="Beam on a phone: choosing files, sharing the link, sending, and saving the files" width="860">
+</div>
 
-| Sender confirmation | Recipient downloads |
-| --- | --- |
-| ![Sender transfer complete](docs/screenshots/beam-complete.png) | ![Recipient files received](docs/screenshots/beam-received.png) |
+## Run it
 
-### Mobile
-
-<p align="center"><img src="docs/screenshots/beam-mobile.png" alt="Active transfer on a mobile viewport" width="390" /></p>
-
-## Why beam?
-
-Most file-sharing tools upload your data before somebody else can download it. Beam uses an encrypted WebRTC data channel to move files directly between two browsers. The server coordinates the connection, but it never receives or stores the file contents.
-
-## Features
-
-- Direct, encrypted peer-to-peer transfers over WebRTC
-- Multiple files in one transfer session
-- Optional six-digit passcode gate
-- Live per-file progress and connection feedback
-- Duplicate file protection and drag-and-drop selection
-- Responsive dark and light themes
-- Ephemeral rooms with automatic cleanup
-- No account and no server-side file storage
-
-> [!NOTE]
-> Beam has no application-defined file-size cap, but real limits still depend on browser memory, device resources, and network conditions. The included server uses public STUN servers; production deployments should configure a TURN server for reliable connectivity across restrictive networks.
-
-## Run locally
-
-### Requirements
-
-- Node.js 18 or newer
-- npm 9 or newer
-- Two modern browsers or devices for testing a transfer
+Requires [Bun](https://bun.sh) 1.3 or newer.
 
 ```bash
 git clone https://github.com/k6w/p2p-transfer-app.git
 cd p2p-transfer-app
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173). The signaling server runs on `http://localhost:3001`.
+Open [localhost:5173](http://localhost:5173), drop a file, and open the link in a second window.
 
-### Production build
+| Command | What it does |
+|---|---|
+| `bun run dev` | Start the app and the signaling server |
+| `bun run build` | Type-check and build the app into `frontend/dist/` |
+| `bun run test` | Run the unit and server tests |
+| `bun run e2e` | Send real files between two browser pages and compare every byte |
+| `bun run lint` | Lint the frontend |
 
-```bash
-npm run build
-npm --workspace=frontend run preview
-```
-
-### Useful commands
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start frontend and signaling server |
-| `npm run dev:frontend` | Start only the Vite frontend |
-| `npm run dev:backend` | Start only the signaling server |
-| `npm run build` | Type-check and build the app |
-| `npm --workspace=frontend run lint` | Lint the frontend |
+`bun run e2e` needs a browser once: `cd frontend && bunx playwright-core install chromium-headless-shell`.
 
 ## How it works
 
-```text
-Sender browser                 Signaling server                 Receiver browser
-      │                               │                                │
-      ├── create ephemeral room ─────►│                                │
-      │◄─ room link ──────────────────┤                                │
-      │                               │◄── join room from link ────────┤
-      ├── offer + ICE ────────────────►│──────── offer + ICE ─────────►│
-      │◄─ answer + ICE ────────────────│◄────── answer + ICE ──────────┤
-      │                                                                │
-      └════════ encrypted WebRTC data channel / file chunks ══════════►│
+```mermaid
+sequenceDiagram
+    participant You
+    participant Server as Signaling server
+    participant Them
+    You->>Server: Open a room
+    Them->>Server: Join with the link
+    Server-->>You: Introduce the two browsers
+    Server-->>Them: Introduce the two browsers
+    You->>Them: Files, directly
+    Them->>You: What has arrived so far
 ```
 
-1. The sender selects files and creates an ephemeral room.
-2. The recipient opens the share link.
-3. Socket.IO relays WebRTC offer, answer, and ICE messages.
-4. The browsers establish an encrypted data channel.
-5. Files are streamed in chunks directly to the recipient.
+1. **Introduce.** The signaling server passes a few connection messages between the two browsers. Only the browser that opened the room can offer files to it.
+2. **Connect.** The browsers open a direct data channel. If there is a passcode, it is checked here, on your side.
+3. **Send.** Files go across in order, in pieces of up to 64 KB. They report back what has arrived, and that report is what moves the line on both screens.
 
-The signaling server stores only temporary room and sanitized file metadata in memory. Rooms expire after 24 hours and empty rooms are removed after five minutes.
+### What the server knows
 
-## Architecture
+| | |
+|---|---|
+| Your files | Never sees them |
+| File names and sizes | Never sees them |
+| The passcode | Knows only that there is one |
+| The room | Keeps it in memory for up to 24 hours |
 
-```text
-.
-├── frontend/   React 19, TypeScript, Vite, Tailwind, WebRTC client
-└── backend/    Express, Socket.IO, in-memory room signaling
+## What it cannot do
+
+- **Send while you are away.** Both tabs stay open until the line is full.
+- **Resume halfway.** A broken transfer starts again from the beginning.
+- **Reach everyone.** Some strict networks block direct connections. A TURN relay fixes that; Beam does not include one.
+- **Hold endless files.** Beam sets no size limit, but their browser keeps the files until they are saved.
+- **Send folders.** Zip them first.
+- **Vouch for the server.** As with any WebRTC app, you trust the signaling server to introduce the right two browsers. Run your own if that matters to you. Beam has had no independent security audit.
+
+## Put it online
+
+Host `frontend/dist/` as a static site that serves `index.html` for every path, and run `bun run start` in `backend/`. Serve both over HTTPS.
+
+| Variable | For | Default | What it is |
+|---|---|---|---|
+| `VITE_API_URL` | Frontend build | `http://localhost:3001` | Address of the signaling server |
+| `VITE_SITE_URL` | Frontend build | | Address of the app, so link previews find their image |
+| `FRONTEND_URL` | Backend | `http://localhost:5173` | The app's address: the only origin allowed in, and the start of every link |
+| `PORT` | Backend | `3001` | Port of the signaling server |
+
+To add a TURN relay, put it in `ICE_SERVERS` in [`frontend/src/services/webrtc.ts`](frontend/src/services/webrtc.ts).
+
+## Project layout
+
+```
+frontend/
+  src/lib/transfer.ts      The file protocol, independent of WebRTC
+  src/services/webrtc.ts   Signaling and the direct connection
+  src/services/session.ts  What each side is doing: sending and receiving
+  src/components/Light.tsx The line of light, one WebGL shader
+  src/pages/               The sender's and the recipient's screens
+  e2e/                     Browser transfers, screenshots and the film above
+backend/
+  src/server.js            Rooms and introductions, all in memory
 ```
 
-The monorepo uses npm workspaces. The frontend owns transfer orchestration and browser file reconstruction; the backend provides room discovery, participant limits, validation, rate limiting, and signaling relay.
+## Credits
 
-## Configuration
-
-### Frontend
-
-Create `frontend/.env` when the signaling server is not running at its local default:
-
-```env
-VITE_API_URL=https://signal.example.com
-```
-
-### Backend
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `3001` | Signaling server port |
-| `FRONTEND_URL` | `http://localhost:5173` | Allowed frontend origin and share-link base URL |
-
-For internet deployment, serve both apps over HTTPS and add your own TURN service to `iceServers` in `frontend/src/services/webrtc.ts`.
-
-## Privacy and security
-
-- WebRTC data channels are encrypted in transit with DTLS.
-- File bytes are never sent to the signaling server.
-- Passcodes travel only over the established peer data channel.
-- Room IDs are random UUIDs and API input is validated.
-- Room creation is rate-limited in memory.
-
-This project has not undergone an independent security audit. Treat the bundled signaling service as a solid development foundation and review authentication, abuse controls, TURN credentials, observability, and deployment headers before exposing it publicly.
-
-## Browser support
-
-Beam targets current versions of Chrome, Edge, Firefox, and Safari with WebRTC data-channel support.
+- **Type:** [Geist](https://vercel.com/font), SIL Open Font License.
+- **Icons:** [Phosphor](https://phosphoricons.com), MIT.
 
 ## License
 
